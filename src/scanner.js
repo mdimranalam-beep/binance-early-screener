@@ -95,11 +95,18 @@ function evaluate(candles, intervalMs) {
 }
 
 async function getUniverse() {
-  const [productsData, tickersData] = await Promise.all([
-    getJson("/v2/products?contract_types=perpetual_futures&states=live&page_size=50"),
-    getJson("/v2/tickers?contract_types=perpetual_futures")
-  ]);
-  const products = Array.isArray(productsData.result) ? productsData.result : [];
+  const products = [];
+  let after = null;
+  for (let page = 0; page < 20; page++) {
+    const query = new URLSearchParams({ contract_types: "perpetual_futures", states: "live", page_size: "50" });
+    if (after) query.set("after", after);
+    const pageData = await getJson(`/v2/products?${query}`);
+    if (Array.isArray(pageData.result)) products.push(...pageData.result);
+    const next = pageData.meta?.after;
+    if (!next || next === after || !pageData.result?.length) break;
+    after = next;
+  }
+  const tickersData = await getJson("/v2/tickers?contract_types=perpetual_futures");
   const tickers = Array.isArray(tickersData.result) ? tickersData.result : [];
   const eligible = new Set(products
     .filter(p => p.contract_type === "perpetual_futures" && p.state === "live" &&

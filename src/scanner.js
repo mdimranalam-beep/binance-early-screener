@@ -103,7 +103,7 @@ async function getUniverse() {
   const tickers = Array.isArray(tickersData.result) ? tickersData.result : [];
   const eligible = new Set(products
     .filter(p => p.contract_type === "perpetual_futures" && p.state === "live" &&
-      !STABLES.has(String(p.underlying_asset || "").toUpperCase()))
+      !STABLES.has(String(p.underlying_asset?.symbol || p.underlying_asset || "").toUpperCase()))
     .map(p => p.symbol));
   const universe = tickers
     .filter(t => eligible.has(t.symbol) && Number(t.close) > 0)

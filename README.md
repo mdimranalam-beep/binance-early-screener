@@ -8,7 +8,10 @@ A free scheduled scanner for Delta Exchange India perpetual futures. It uses pub
 - Timeframes: 1m, 3m, 5m, 15m, 1h.
 - Weighted score: 1m 5%, 3m 10%, 5m 25%, 15m 30%, 1h 30%.
 - BUY/SELL requires a directional 5m signal, weighted score of at least 45 in the same direction, and at least 3 of 5 timeframes aligned.
-- Uses closed candles only. WAIT is normal.
+- Uses closed candles only. Rejects malformed OHLCV data and stale candles.
+- Requires all five timeframes to have valid, fresh data before issuing BUY/SELL; otherwise the symbol remains WAIT.
+- Requires at least 80% of the selected top-10 symbols to scan successfully. If coverage is lower, the run fails safely and sends no alerts.
+- WAIT is normal.
 - Strategy: HMA 9 trend, acceleration, range breakout, compression release, momentum and volume confirmation.
 
 ## ntfy setup

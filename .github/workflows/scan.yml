@@ -1,4 +1,4 @@
-name: Binance Early Signal Scanner
+name: Delta India Early Signal Scanner
 
 on:
   schedule:
@@ -9,13 +9,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: binance-early-screener
+  group: delta-india-early-screener
   cancel-in-progress: false
 
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -23,7 +23,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Run Binance scanner
+      - name: Run Delta India scanner
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: npm run scan

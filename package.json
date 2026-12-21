@@ -1,0 +1,13 @@
+{
+  "name": "binance-early-screener",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Hybrid HMA 9 + momentum + multi-timeframe Binance USDT perpetual futures scanner",
+  "type": "module",
+  "scripts": {
+    "scan": "node src/scanner.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

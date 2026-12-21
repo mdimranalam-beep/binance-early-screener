@@ -88,10 +88,14 @@ function atr(candles, period = 14) {
 function evaluate(candles, intervalMs) {
   const now = Date.now();
   const closed = candles.filter(c => c.time * 1000 + intervalMs <= now);
-  if (closed.length < 35) return { direction: 0, score: 0, reason: "Insufficient closed candles" };
+  if (closed.length < 35) return { ready: false, direction: 0, score: 0, reason: "Insufficient closed candles" };
+  const latestClosedAt = closed.at(-1).time * 1000 + intervalMs;
+  if (now - latestClosedAt > intervalMs * 2) {
+    return { ready: false, direction: 0, score: 0, reason: "Stale candle data" };
+  }
   const closes = closed.map(c => c.close), last = closed.at(-1), previous = closed.at(-2);
   const h = hma(closes, 9);
-  if (h.length < 4) return { direction: 0, score: 0, reason: "HMA history unavailable" };
+  if (h.length < 4) return { ready: false, direction: 0, score: 0, reason: "HMA history unavailable" };
   const hNow = h.at(-1), hPrev = h.at(-2), hPrev2 = h.at(-3);
   const slope = hNow - hPrev, acceleration = slope - (hPrev - hPrev2);
   const up = last.close > hNow && slope > 0, down = last.close < hNow && slope < 0;
@@ -118,6 +122,7 @@ function evaluate(candles, intervalMs) {
   if (volumeRatio >= 1.25 && last.close > last.open) score += 7;
   if (volumeRatio >= 1.25 && last.close < last.open) score -= 7;
   return {
+    ready: true,
     direction: score >= 45 ? 1 : score <= -45 ? -1 : 0,
     score: Math.max(-100, Math.min(100, Math.round(score))),
     close: last.close, atr: currentAtr,
@@ -161,10 +166,19 @@ async function getCandles(symbol, resolution) {
   const query = new URLSearchParams({ resolution, symbol, start: String(start), end: String(end) });
   const data = await getJson(`/v2/history/candles?${query}`);
   if (!Array.isArray(data.result)) throw new Error(`Unexpected candle response for ${symbol} ${resolution}`);
-  return data.result.map(c => ({
+  const candles = data.result.map(c => ({
     time: Number(c.time), open: Number(c.open), high: Number(c.high),
     low: Number(c.low), close: Number(c.close), volume: Number(c.volume || 0)
   })).sort((a, b) => a.time - b.time);
+  const valid = candles.filter(c =>
+    Number.isFinite(c.time) && c.time > 0 &&
+    [c.open, c.high, c.low, c.close, c.volume].every(Number.isFinite) &&
+    c.open > 0 && c.high > 0 && c.low > 0 && c.close > 0 &&
+    c.high >= Math.max(c.open, c.close, c.low) &&
+    c.low <= Math.min(c.open, c.close, c.high) && c.volume >= 0
+  );
+  if (valid.length < 35) throw new Error(`Only ${valid.length} valid candles for ${symbol} ${resolution}`);
+  return valid;
 }
 
 async function scanSymbol(symbol) {
@@ -178,9 +192,11 @@ async function scanSymbol(symbol) {
   const weighted = INTERVALS.reduce((sum, tf) => sum + results[tf].score * WEIGHTS[tf] / 100, 0);
   const aligned = INTERVALS.filter(tf => results[tf].direction !== 0 &&
     Math.sign(results[tf].direction) === Math.sign(weighted)).length;
-  const side = results["5m"].direction !== 0 && Math.sign(results["5m"].direction) === Math.sign(weighted) &&
+  const allTimeframesReady = INTERVALS.every(tf => results[tf].ready === true);
+  const side = allTimeframesReady && results["5m"].direction !== 0 &&
+    Math.sign(results["5m"].direction) === Math.sign(weighted) &&
     Math.abs(weighted) >= 45 && aligned >= 3 ? (weighted > 0 ? "BUY" : "SELL") : "WAIT";
-  return { symbol, side, score: Math.round(weighted), aligned, timeframes: results };
+  return { symbol, side, score: Math.round(weighted), aligned, allTimeframesReady, timeframes: results };
 }
 function formatSignal(item) {
   const tf = INTERVALS.map(t => `${t}: ${item.timeframes[t].score}`).join(" | ");
@@ -209,6 +225,10 @@ async function main() {
     } catch (error) { console.error(`Failed ${item.symbol}:`, error.message); }
   }
   if (!results.length) throw new Error("All symbol scans failed; see errors above.");
+  const minimumSuccessful = Math.max(1, Math.ceil(universe.length * 0.8));
+  if (results.length < minimumSuccessful) {
+    throw new Error(`Only ${results.length}/${universe.length} symbols scanned successfully; minimum required is ${minimumSuccessful}. No alerts sent from an incomplete scan.`);
+  }
   const state = await loadAlertState();
   const now = Date.now();
   const candidates = results.filter(x => x.side !== "WAIT")

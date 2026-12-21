@@ -1,9 +1,42 @@
+import { readFile, writeFile } from "node:fs/promises";
+
 const BASE = "https://api.india.delta.exchange";
 const INTERVALS = ["1m", "3m", "5m", "15m", "1h"];
 const WEIGHTS = { "1m": 5, "3m": 10, "5m": 25, "15m": 30, "1h": 30 };
 const STABLES = new Set(["USDC", "BUSD", "FDUSD", "TUSD", "USDP", "DAI", "USDT", "USDE", "USDS"]);
 const LIMIT = 120;
+const STATE_FILE = ".signal-state.json";
+const DUPLICATE_COOLDOWN_MS = 30 * 60 * 1000;
+const MIN_REALERT_INTERVAL_MS = 5 * 60 * 1000;
+const SCORE_STRENGTHENING_POINTS = 15;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function loadAlertState() {
+  try {
+    const parsed = JSON.parse(await readFile(STATE_FILE, "utf8"));
+    if (parsed?.version === 1 && parsed.alerts && typeof parsed.alerts === "object") return parsed;
+    console.warn("Alert state format is unknown; starting with an empty state.");
+  } catch (error) {
+    if (error.code !== "ENOENT") console.warn("Could not read alert state; starting fresh:", error.message);
+  }
+  return { version: 1, alerts: {} };
+}
+
+async function saveAlertState(state) {
+  await writeFile(STATE_FILE, JSON.stringify(state, null, 2) + "\n", "utf8");
+}
+
+function shouldSendAlert(signal, previous, now = Date.now()) {
+  if (!previous) return { send: true, reason: "first signal" };
+  if (signal.side !== previous.side) return { send: true, reason: "signal direction changed" };
+  const elapsed = now - Number(previous.sentAt || 0);
+  if (elapsed >= DUPLICATE_COOLDOWN_MS) return { send: true, reason: "30-minute cooldown expired" };
+  if (elapsed >= MIN_REALERT_INTERVAL_MS &&
+      Math.abs(signal.score - Number(previous.score || 0)) >= SCORE_STRENGTHENING_POINTS) {
+    return { send: true, reason: "signal score strengthened by at least 15 points" };
+  }
+  return { send: false, reason: "duplicate signal inside cooldown" };
+}
 
 async function getJson(path, attempt = 0) {
   const response = await fetch(`${BASE}${path}`, {
@@ -176,11 +209,33 @@ async function main() {
     } catch (error) { console.error(`Failed ${item.symbol}:`, error.message); }
   }
   if (!results.length) throw new Error("All symbol scans failed; see errors above.");
-  const signals = results.filter(x => x.side !== "WAIT").sort((a, b) => Math.abs(b.score) - Math.abs(a.score));
+  const state = await loadAlertState();
+  const now = Date.now();
+  const candidates = results.filter(x => x.side !== "WAIT")
+    .sort((a, b) => Math.abs(b.score) - Math.abs(a.score));
+  const signals = [];
+  for (const signal of candidates) {
+    const decision = shouldSendAlert(signal, state.alerts[signal.symbol], now);
+    if (decision.send) {
+      signals.push(signal);
+      console.log(`ALERT ${signal.symbol} ${signal.side}: ${decision.reason}`);
+    } else {
+      console.log(`SUPPRESSED ${signal.symbol} ${signal.side}: ${decision.reason}`);
+    }
+  }
   if (signals.length) {
     await notify(signals.map(formatSignal).join("\n\n----------------\n\n"));
-    console.log(`Sent ${signals.length} signal(s) to ntfy.`);
-  } else console.log("No qualified BUY/SELL signals this scan.");
+    for (const signal of signals) {
+      state.alerts[signal.symbol] = { side: signal.side, score: signal.score, sentAt: now };
+    }
+    await saveAlertState(state);
+    console.log(`Sent ${signals.length} new/updated signal(s) to ntfy.`);
+  } else {
+    await saveAlertState(state);
+    console.log(candidates.length
+      ? "All current signals were duplicates; no notification sent."
+      : "No qualified BUY/SELL signals this scan.");
+  }
   console.log("Scan complete.");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

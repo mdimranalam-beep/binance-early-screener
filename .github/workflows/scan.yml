@@ -25,6 +25,16 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - name: Initialize alert state
+        run: |
+          test -f .signal-state.json || printf '{"version":1,"alerts":{}}\n' > .signal-state.json
+      - name: Restore duplicate-alert state
+        uses: actions/cache@v4
+        with:
+          path: .signal-state.json
+          key: delta-signal-state-${{ github.run_id }}
+          restore-keys: |
+            delta-signal-state-
       - name: Run Delta India scanner
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}

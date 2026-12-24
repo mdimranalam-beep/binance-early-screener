@@ -1,0 +1,39 @@
+name: Sideways Market Direction Predictor
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sideways-market-predictor
+  cancel-in-progress: false
+
+jobs:
+  predict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run dual-exchange predictor
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: node sideways-predictor/scan.js
+      - name: Persist alert cooldown state
+        if: always()
+        run: |
+          if [ -f .sideways-state.json ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .sideways-state.json
+            git diff --cached --quiet || git commit -m "Persist sideways predictor alert state"
+            git push
+          fi

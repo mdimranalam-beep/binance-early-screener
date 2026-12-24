@@ -112,18 +112,27 @@ async function binanceCandles(symbol) {
   return rows.map(r=>({t:Number(r[0]),o:Number(r[1]),h:Number(r[2]),l:Number(r[3]),c:Number(r[4]),v:Number(r[7]),takerBuy:Number(r[10])}));
 }
 async function deltaUniverse() {
-  const [productsData,tickersData]=await Promise.all([
-    json("https://api.india.delta.exchange/v2/products?contract_types=perpetual_futures&states=live&page_size=200"),
-    json("https://api.india.delta.exchange/v2/tickers?contract_types=perpetual_futures")
-  ]);
-  const products=Array.isArray(productsData.result)?productsData.result:[];
+  const products=[];
+  let after=null;
+  for(let page=0;page<20;page++){
+    const qs=new URLSearchParams({contract_types:"perpetual_futures",states:"live",page_size:"100"});
+    if(after) qs.set("after",after);
+    const data=await json("https://api.india.delta.exchange/v2/products?"+qs.toString());
+    if(Array.isArray(data.result)) products.push(...data.result);
+    const next=data.meta?.after;
+    if(!next||next===after||!data.result?.length) break;
+    after=next;
+  }
+  const tickersData=await json("https://api.india.delta.exchange/v2/tickers?contract_types=perpetual_futures");
   const tickers=Array.isArray(tickersData.result)?tickersData.result:[];
   const bySymbol=new Map(tickers.map(t=>[t.symbol,t]));
   const found=[];
   for(const p of products){
-    const raw=p.underlying_asset?.symbol||p.underlying_asset||p.base_asset?.symbol||p.base_asset||"";
-    const base=String(raw).toUpperCase();
-    if(!UNIVERSE.includes(base)||p.state!=="live"||p.contract_type!=="perpetual_futures") continue;
+    if(p.state!=="live"||p.contract_type!=="perpetual_futures") continue;
+    // Delta perpetual symbols commonly use BASEUSD.
+    const symbol=String(p.symbol||"").toUpperCase();
+    const base=UNIVERSE.find(x=>symbol===x+"USD"||symbol===x+"USDT"||symbol.startsWith(x+"-"));
+    if(!base) continue;
     const t=bySymbol.get(p.symbol);
     if(!t) continue;
     found.push({base,symbol:p.symbol,turnover:Number(t.turnover_usd??t.turnover??0)});

@@ -186,11 +186,22 @@ function format(x){
 }
 async function main(){
   console.log("Starting dual-exchange sideways-market predictor; 15m horizon.");
-  const [bu,du]=await Promise.all([binanceSymbols(),deltaUniverse()]);
+  const [buResult,duResult]=await Promise.allSettled([binanceSymbols(),deltaUniverse()]);
+  const bu=buResult.status==="fulfilled"?buResult.value:[];
+  const du=duResult.status==="fulfilled"?duResult.value:[];
+  if(buResult.status==="rejected") console.error("BINANCE universe unavailable:",buResult.reason?.message||buResult.reason);
+  if(duResult.status==="rejected") console.error("DELTA universe unavailable:",duResult.reason?.message||duResult.reason);
   console.log("Universe coverage: Binance "+bu.length+"/10; Delta "+du.length+"/10.");
-  const [br,dr]=await Promise.all([safeScan("BINANCE",bu,binanceCandles),safeScan("DELTA",du,deltaCandles)]);
-  if(!br.length&&!dr.length)throw new Error("Both exchanges returned no scan results.");
-  if(br.length<7||dr.length<5)throw new Error("Insufficient exchange coverage; no alerts sent. Binance "+br.length+", Delta "+dr.length+".");
+  const [br,dr]=await Promise.all([
+    safeScan("BINANCE",bu,binanceCandles),
+    safeScan("DELTA",du,deltaCandles)
+  ]);
+  console.log("Successful market-data scans: Binance "+br.filter(x=>x.status!=="DATA_WAIT").length+"/"+bu.length+"; Delta "+dr.filter(x=>x.status!=="DATA_WAIT").length+"/"+du.length+".");
+  if(br.length<7||dr.length<5){
+    console.log("DUAL-EXCHANGE CONSENSUS DISABLED: both venues need sufficient fresh data. No cross-exchange alerts will be sent.");
+    console.log(JSON.stringify({binance:br.map(x=>({base:x.base,status:x.status,reason:x.reason})),delta:dr.map(x=>({base:x.base,status:x.status,reason:x.reason}))},null,2));
+    return;
+  }
   const combined=compare(br,dr);
   const actionable=combined.filter(x=>x.consensus!=="NO CONSENSUS"&&x.binance.confidence>=58&&x.delta.confidence>=58);
   console.log(JSON.stringify(combined,null,2));

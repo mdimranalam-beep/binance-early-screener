@@ -1,6 +1,11 @@
 name: Sideways Market Direction Predictor
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'sideways-predictor/**'
+      - '.github/workflows/sideways-predictor.yml'
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
